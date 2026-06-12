@@ -1,51 +1,41 @@
 from mcp.server.fastmcp import FastMCP
-from k8s_agent_sandbox import SandboxClient
-from k8s_agent_sandbox.models import SandboxLocalTunnelConnectionConfig
+from k8s_agent_sandbox import AsyncSandboxClient
+from k8s_agent_sandbox.models import SandboxDirectConnectionConfig
 
 mcp = FastMCP("k8s_sandbox")
 
-client = SandboxClient(connection_config=SandboxLocalTunnelConnectionConfig())
-
-active_sandboxes = {}
+client = AsyncSandboxClient(
+    connection_config=SandboxDirectConnectionConfig(
+        api_url="http://sandbox-router-svc.default.svc.cluster.local:8080",
+        server_port=8888
+    )
+)
 
 @mcp.tool()
-def create_sandbox(template: str = "python-sandbox-template", namespace: str = "default") -> str:
-    """Создает новую изолированную песочницу в Kubernetes. Возвращает sandbox_id."""
+async def create_sandbox(warmpool: str="simple-sandbox-warmpool", namespace: str="default", shutdown_after_seconds: int=600) -> dict:
     try:
-        sandbox = client.create_sandbox(template=template, namespace=namespace)
-        active_sandboxes[sandbox.sandbox_id] = sandbox
-        return sandbox.sandbox_id
+        sandbox = await client.create_sandbox(warmpool=warmpool, namespace=namespace, shutdown_after_seconds=shutdown_after_seconds)
+        return {"sandbox_claim": sandbox.claim_name, "status": "success"}
     except Exception as e:
-        return f"Error creating sandbox: {str(e)}"
+        return {"error": f"Failed to create sandbox: {str(e)}", "status": "failed"}
 
 @mcp.tool()
-def run_command(sandbox_id: str, command: str) -> dict:
-    """Выполняет shell/python команду в указанной песочнице."""
-    if sandbox_id not in active_sandboxes:
-        return {"error": f"Sandbox {sandbox_id} not found or expired."}
-
-    sandbox = active_sandboxes[sandbox_id]
+async def run_command(sandbox_claim: str, command: str, timeout: int=60) -> dict:
     try:
-        result = sandbox.commands.run(command)
-        return {
-            "stdout": result.stdout,
-            "stderr": result.stderr,
-            "exit_code": result.exit_code
-        }
+        sandbox = await client.get_sandbox(sandbox_claim)
+        result = await sandbox.commands.run(command, timeout=timeout)
+        return {"stdout": result.stdout, "stderr": result.stderr, "exit_code": result.exit_code}
     except Exception as e:
-        return {"error": str(e)}
+        return {"error": f"Failed to run command: {str(e)}"}
 
 @mcp.tool()
-def terminate_sandbox(sandbox_id: str) -> str:
-    """Останавливает и удаляет песочницу. ВСЕГДА вызывайте после завершения работы."""
-    if sandbox_id in active_sandboxes:
-        try:
-            active_sandboxes[sandbox_id].terminate()
-            del active_sandboxes[sandbox_id]
-            return f"Sandbox {sandbox_id} successfully terminated."
-        except Exception as e:
-            return f"Error terminating sandbox: {str(e)}"
-    return "Sandbox not found."
+async def terminate_sandbox(sandbox_claim: str) -> dict:
+    try:
+        sandbox = await client.get_sandbox(sandbox_claim)
+        await sandbox.terminate()
+        return {"message": f"Sandbox {sandbox_claim} successfully terminated.", "status": "success"}
+    except Exception as e:
+        return {"error": f"Error terminating sandbox: {str(e)}", "status": "failed"}
 
 if __name__ == "__main__":
     mcp.run()

@@ -20,7 +20,9 @@ By wrapping the Python SDK in an MCP server, OpenClaw agents receive native, sta
 
 ```bash
 # Install required packages on the OpenClaw node
-python3 -m pip install --user --break-system-packages "mcp" "k8s-agent-sandbox"
+export VERSION=main
+pip install "git+https://github.com/kubernetes-sigs/agent-sandbox.git@${VERSION}#subdirectory=clients/python/agentic-sandbox-client" --upgrade --user --break-system-packages
+python3 -m pip install --user --break-system-packages "mcp"
 ```
 
 ## Setup & Registration (OpenClaw)
