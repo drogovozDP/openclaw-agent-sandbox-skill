@@ -61,8 +61,8 @@ When you create a sandbox, a persistent Kubernetes Pod is provisioned and identi
 
 ALWAYS follow this exact sequence when using the sandbox:
 
-1. **Initialize:** Call `create_sandbox` and store the returned `sandbox_claim` in your context.
-2. **Execute:** Call `execute_command` using the `sandbox_claim` as many times as needed to complete the task.
+1. **Initialize:** Call `create_sandbox` and store the returned `sandbox_claim_name` in your context.
+2. **Execute:** Call `execute_command` using the `sandbox_claim_name` as many times as needed to complete the task.
 3. **Cleanup:** Call `delete_sandbox` when the task is complete, even if previous steps failed. Do not leave orphaned sandboxes running in the cluster.
 
 ### Example Workflow Concept
