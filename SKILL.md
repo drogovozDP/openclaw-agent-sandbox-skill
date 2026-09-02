@@ -48,7 +48,7 @@ When you create a sandbox, a persistent Kubernetes Pod is provisioned and identi
   - **Purpose:** Get the readiness status of a sandbox. Use this before executing commands or transferring files to confirm the sandbox is Ready (e.g. after creation, resume, or warm-pool adoption).
 
 - **`list_files`**
-  - **Arguments:** `sandbox_claim_name` (string), `namespace` (string), `path` (string), `timeout` (int, optional).
+  - **Arguments:** `sandbox_claim_name` (string), `namespace` (string), `path` (string), `timeout` (int, optional), max_entries, (int, optional).
   - **Returns:** JSON object containing fields `entries`, `total_entries`, and `truncated`.
   - **Purpose:** List the contents of a directory in a sandbox. At most max_entries entries are returned (1000 by default). When the directory holds more, the response is truncated and 'truncated' is True while 'total_entries' reports the full count.
 
@@ -68,6 +68,6 @@ ALWAYS follow this exact sequence when using the sandbox:
 ### Example Workflow Concept
 *(Do not write Python wrappers for this, use the provided MCP tools directly)*
 1. Tool Call: `create_sandbox(warmpool="simple-sandbox-warmpool", namespace="default")` → returns `{"sandbox_claim": "sbx-12345", "status": "success"}`
-2. Tool Call: `execute_command(sandbox_claim="sbx-12345", command="pip install requests")`
-3. Tool Call: `execute_command(sandbox_claim="sbx-12345", command="python -c 'import requests; print(requests.get(\"https://example.com\").status_code)'")`
+2. Tool Call: `execute_command(sandbox_claim_name="sbx-12345", namespace="default", command="pip install requests")`
+3. Tool Call: `execute_command(sandbox_claim_name="sbx-12345", namespace="default", command="python -c 'import requests; print(requests.get(\"https://example.com\").status_code)'")`
 4. Tool Call: `delete_sandbox(sandbox_claim="sbx-12345")`
