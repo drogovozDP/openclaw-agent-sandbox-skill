@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "k8s-agent-sandbox": {
+      "url": "http://agent-sandbox-svc.default.svc.cluster.local:8000/mcp",
+      "transport": "streamable-http"
+    }
+  }
+}

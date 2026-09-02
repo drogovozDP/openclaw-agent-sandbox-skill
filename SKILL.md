@@ -1,58 +1,73 @@
 ---
 name: "k8s-agent-sandbox-mcp"
-description: "An MCP server skill for managing Kubernetes sandboxes. Enables creating, executing commands, and terminating instances via the k8s_agent_sandbox client."
+description: "An MCP server skill for managing Kubernetes sandboxes. Enables creating, executing commands, and terminating instances via the official kubernetes-sigs/agent-sandbox MCP server."
 ---
 
 # Kubernetes Agent Sandbox Manager (MCP)
 
 Use this skill when a task requires running code, executing untrusted scripts, or performing heavy parallel workloads in an isolated Kubernetes environment.
 
-This skill relies on a local MCP server that manages the `k8s-agent-sandbox` SDK under the hood.
+This skill connects to the official `kubernetes-sigs/agent-sandbox` MCP server, deployed as a service inside the same Kubernetes cluster as this OpenClaw Gateway. It is registered via mcporter — see `mcp-config.json` in this skill's directory.
 
 ## Architecture & State
 Unlike basic shell execution, this sandbox is **stateful**.
-When you create a sandbox, a persistent Kubernetes Pod is provisioned. You can run multiple sequential commands in the same sandbox (e.g., install a package, then run a script).
-
-**Authentication Note:** Ensure the environment running the OpenClaw Gateway has a valid `~/.kube/config` or an in-cluster ServiceAccount token with permissions to manage `SandboxClaim` resources. If you use a custom `kubeconfig` location, export `KUBECONFIG=/path/to/config` before running the installation script.
+When you create a sandbox, a persistent Kubernetes Pod is provisioned and identified by a `sandbox_claim`. You can run multiple sequential commands against the same `sandbox_claim` (e.g., install a package, then run a script). You must hold onto the `sandbox_claim` value in context for the lifetime of the task — there is currently no reliable way to recover it if lost (see Troubleshooting).
 
 ## Available MCP Tools
 
-Once the MCP server is registered, you should have access to the following tools directly in your tool-calling interface (they may be prefixed with `k8s-sandbox.` depending on the MCP configuration):
+<!-- TODO before publishing: confirm this list and every argument against the running server's tools/list response. Only create_sandbox and execute_command have been verified directly; the rest are inferred from the project's release notes and need checking. -->
 
-- **`run_command`**
-  - **Arguments:** `sandbox_claim` (string), `command` (string - shell command or python inline script), `timeout` (int - seconds before the command timeout).
-  - **Returns:** JSON object containing `stdout`, `stderr`, and `exit_code`, or JSON with `error` field.
+- **`create_sandbox`**
+  - **Arguments:** `warmpool` (string), `namespace` (string), `sandbox_ready_timeout` (int, optional), `labels` (dict[string, string], optional), `shutdown_after_seconds` (int, optional), `pod_labels` (dict[string, string], optional), `pod_annotations` (dict[string, string], optional).
+  - **Returns:** JSON object with `sandbox_claim_name` and `status`.
+  - **Purpose:** Create a new sandbox.
+
+- **`execute_command`**
+  - **Arguments:** `sandbox_claim_name` (string), `namespace` (string), `command` (string — shell command or python inline script), `timeout` (int — seconds before the command times out, optional).
+  - **Returns:** JSON object containing `stdout`, `stderr`, and `exit_code`, or JSON with an `error` field.
   - **Purpose:** Executes commands inside the provisioned sandbox.
 
-- **`terminate_sandbox`**
-  - **Arguments:** `sandbox_claim` (string).
-  - **Returns:** Success or error JSON object. Success example: {"message": f"Sandbox sandbox-asdfds successfully terminated.", "status": "success"}. Failure example: return {"error": f"Error terminating sandbox: couldn't find such sandbox", "status": "failed"}
-  - **Purpose:** Destroys the Kubernetes Pod and frees resources.- **`run_command`**
-  - **Arguments:** `sandbox_claim` (string), `command` (string - shell command or python inline script), `timeout` (int - seconds before the command timeout).
-  - **Returns:** JSON object containing `stdout`, `stderr`, and `exit_code`, or JSON with `error` field.
-  - **Purpose:** Executes commands inside the provisioned sandbox.
-
-- **`terminate_sandbox`**
-  - **Arguments:** `sandbox_claim` (string).
-  - **Returns:** Success or error JSON object. Success example: {"message": f"Sandbox sandbox-asdfds successfully terminated.", "status": "success"}. Failure example: return {"error": f"Error terminating sandbox: couldn't find such sandbox", "status": "failed"}
+- **`delete_sandbox`**
+  - **Arguments:** `sandbox_claim_name` (string), `namespace` (string).
+  - **Returns:** Success or error JSON object.
   - **Purpose:** Destroys the Kubernetes Pod and frees resources.
+
+- **`download_file`**
+  - **Arguments:** `sandbox_claim_name` (string), `namespace` (string), `path` (string), `binary` (bool, optional), `timeout` (int, optional).
+  - **Returns:** JSON object containing `content` and `bytes_read` fields.
+  - **Purpose:** Download a file from a sandbox.
+
+- **`file_exists`**
+  -  **Arguments:** `sandbox_claim_name` (string), `namespace` (string), `path` (string), `timeout` (int, optional).
+  -  **Returns:** JSON object containing field `exists`.
+  -  **Purpose:** Check whether a file or directory exists in a sandbox.
+
+- **`get_sandbox_status`**
+  - **Arguments:** `sandbox_claim_name` (string), `namespace` (string).
+  - **Returns:** JSON object containing fields `status`, `ready`, and `message`.
+  - **Purpose:** Get the readiness status of a sandbox. Use this before executing commands or transferring files to confirm the sandbox is Ready (e.g. after creation, resume, or warm-pool adoption).
+
+- **`list_files`**
+  - **Arguments:** `sandbox_claim_name` (string), `namespace` (string), `path` (string), `timeout` (int, optional).
+  - **Returns:** JSON object containing fields `entries`, `total_entries`, and `truncated`.
+  - **Purpose:** List the contents of a directory in a sandbox. At most max_entries entries are returned (1000 by default). When the directory holds more, the response is truncated and 'truncated' is True while 'total_entries' reports the full count.
+
+- **`upload_files`**
+  - **Arguments:** `sandbox_claim_name` (string), `namespace` (string), `path` (string), content (string), `binary` (bool, optional), `timeout` (int, optional).
+  - **Returns:** JSON object containing field `bytes_written`.
+  - **Purpose:** Upload file to a sandbox.
 
 ## Strict Usage Workflow
 
 ALWAYS follow this exact sequence when using the sandbox:
 
 1. **Initialize:** Call `create_sandbox` and store the returned `sandbox_claim` in your context.
-2. **Execute:** Call `run_command` using the `sandbox_claim` as many times as needed to complete the task.
-3. **Cleanup:** Call `terminate_sandbox` when the task is complete, even if previous steps failed. Do not leave orphaned sandboxes running in the cluster.
+2. **Execute:** Call `execute_command` using the `sandbox_claim` as many times as needed to complete the task.
+3. **Cleanup:** Call `delete_sandbox` when the task is complete, even if previous steps failed. Do not leave orphaned sandboxes running in the cluster.
 
 ### Example Workflow Concept
 *(Do not write Python wrappers for this, use the provided MCP tools directly)*
-1. Tool Call: `create_sandbox(warmpool="simple-sandbox-warmpool")` -> returns `{"sandbox_claim": "sbx-12345","status": "success"}`
-2. Tool Call: `run_command(sandbox_claim="sbx-12345", command="pip install requests")`
-3. Tool Call: `run_command(sandbox_claim="sbx-12345", command="python -c 'import requests; print(requests.get(\"https://example.com\").status_code)'")`
-4. Tool Call: `terminate_sandbox(sandbox_claim="sbx-12345")`
-
-## Troubleshooting
-
-- **Tools not found:** If the MCP tools are not available in your prompt, the MCP server might not be running. Check the MCP registration using the `exec` tool: `openclaw mcp list`.
-- **Missing packages:** If it fails to start the server, verify that `mcp` and `k8s-agent-sandbox` Python packages are installed: `python3 -m pip show mcp k8s-agent-sandbox`.
+1. Tool Call: `create_sandbox(warmpool="simple-sandbox-warmpool", namespace="default")` → returns `{"sandbox_claim": "sbx-12345", "status": "success"}`
+2. Tool Call: `execute_command(sandbox_claim="sbx-12345", command="pip install requests")`
+3. Tool Call: `execute_command(sandbox_claim="sbx-12345", command="python -c 'import requests; print(requests.get(\"https://example.com\").status_code)'")`
+4. Tool Call: `delete_sandbox(sandbox_claim="sbx-12345")`
